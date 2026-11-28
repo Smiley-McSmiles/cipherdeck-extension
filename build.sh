@@ -12,6 +12,10 @@ elif [[ ! -f pkg/cipherdeck_wasm.js ]]; then
   echo "Packaging extension skeleton; run ./build-wasm.sh before loading in Firefox."
 fi
 
+for f in src/*.js; do
+  node --check "$f"
+done
+
 node --test tests/extension.test.mjs
 
 mkdir -p dist

@@ -639,4 +639,4 @@ async function handleMessage(msg, sender) {
     default:
       return { error: "Unknown message type" };
   }
-});
+}
