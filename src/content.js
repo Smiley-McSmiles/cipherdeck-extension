@@ -1,6 +1,7 @@
 (() => {
   if (window.__cipherdeckInjected) return;
   window.__cipherdeckInjected = true;
+  const ext = globalThis.browser ?? globalThis.chrome;
 
   let activeDropdown = null;
 
@@ -63,7 +64,7 @@
 
   async function showAutofillDropdown(targetInput) {
     closeDropdown();
-    const res = await browser.runtime
+    const res = await ext.runtime
       .sendMessage({ type: "GET_MATCHING_ACCOUNTS", url: window.location.href })
       .catch(() => null);
     if (!res) return;
@@ -148,7 +149,7 @@
     neverBtn.textContent = "Never";
     neverBtn.setAttribute("style", "background:#27272a;color:#d4d4d8;border:none;border-radius:7px;padding:7px 10px;cursor:pointer;");
     neverBtn.onclick = async () => {
-      await browser.runtime.sendMessage({ type: "NEVER_SAVE_HOST", url, host: hostname });
+      await ext.runtime.sendMessage({ type: "NEVER_SAVE_HOST", url, host: hostname });
       host.remove();
     };
 
@@ -164,7 +165,7 @@
       saveBtn.disabled = true;
       saveBtn.textContent = "Saving...";
       try {
-        await browser.runtime.sendMessage({
+        await ext.runtime.sendMessage({
           type: "SAVE_PENDING_CREDENTIAL",
           url,
           title,
@@ -219,7 +220,7 @@
       const userField = findUsernameInput(pws[0]);
       const username = userField ? userField.value.trim() : "";
 
-      const res = await browser.runtime
+      const res = await ext.runtime
         .sendMessage({
           type: "CHECK_NEW_CREDENTIAL",
           url: window.location.href,
@@ -242,9 +243,9 @@
     true
   );
 
-  browser.runtime.onMessage.addListener((msg) => {
+  ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "FILL_CREDENTIALS") {
-      return Promise.resolve({ ok: fillForm(msg.username, msg.password) });
+      sendResponse({ ok: fillForm(msg.username, msg.password) });
     }
   });
 })();

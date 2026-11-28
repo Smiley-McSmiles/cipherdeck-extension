@@ -9,6 +9,7 @@
   <p>
     <img src="https://img.shields.io/badge/Version-0.1.0-3584e4?style=for-the-badge" alt="Version 0.1.0" />
     <img src="https://img.shields.io/badge/Firefox-MV3-ff7139?style=for-the-badge&logo=firefox&logoColor=white" alt="Firefox MV3" />
+    <img src="https://img.shields.io/badge/Chrome-MV3-4285f4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome MV3" />
     <img src="https://img.shields.io/badge/WASM-vault--core-654ff0?style=for-the-badge&logo=webassembly&logoColor=white" alt="WASM vault-core" />
     <img src="https://img.shields.io/badge/Sync-cipherdeck--server-62a0ea?style=for-the-badge" alt="Sync cipherdeck-server" />
     <img src="https://img.shields.io/badge/License-MIT-2ec27e?style=for-the-badge" alt="MIT License" />
@@ -52,6 +53,14 @@ cargo install wasm-pack
 # Build WASM module, run unit tests, and package dist/cipherdeck-firefox-0.1.0.xpi
 ./build.sh
 ```
+
+---
+
+## Installing in Chrome / Chromium / Brave
+
+1. Run `./build.sh` (creates `dist/chrome/` and `dist/cipherdeck-chrome-0.1.0.zip`).
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select `dist/chrome/` (or upload `dist/cipherdeck-chrome-0.1.0.zip` to the Chrome Web Store).
 
 ---
 

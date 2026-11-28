@@ -15,13 +15,22 @@ fi
 node --test tests/extension.test.mjs
 
 mkdir -p dist
-OUT="dist/cipherdeck-firefox-0.1.0.xpi"
-rm -f "$OUT"
+OUT_FF="dist/cipherdeck-firefox-0.1.0.xpi"
+OUT_CR_ZIP="dist/cipherdeck-chrome-0.1.0.zip"
+CR_DIR="dist/chrome"
+rm -f "$OUT_FF" "$OUT_CR_ZIP"
+rm -rf "$CR_DIR"
 
-INCLUDE=(manifest.json assets src)
+INCLUDE=(assets src)
 if [[ -d pkg ]]; then
   INCLUDE+=(pkg)
 fi
 
-zip -r "$OUT" "${INCLUDE[@]}" -x "*.DS_Store"
-echo "Packaged $OUT"
+zip -r "$OUT_FF" manifest.json "${INCLUDE[@]}" -x "*.DS_Store"
+echo "Packaged $OUT_FF"
+
+mkdir -p "$CR_DIR"
+cp manifest.chrome.json "$CR_DIR/manifest.json"
+cp -r "${INCLUDE[@]}" "$CR_DIR/"
+(cd "$CR_DIR" && zip -r "../cipherdeck-chrome-0.1.0.zip" . -x "*.DS_Store")
+echo "Packaged $OUT_CR_ZIP (and unpacked at $CR_DIR/)"

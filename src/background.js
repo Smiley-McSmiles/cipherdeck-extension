@@ -16,17 +16,50 @@ import {
   upsertCardInVault,
 } from "./crypto_bridge.js";
 
+const ext = globalThis.browser ?? globalThis.chrome;
 const syncClient = new CipherDeckSyncClient();
 const DAILY_ALARM = "cipherdeck-daily-sync";
 const AUTOLOCK_ALARM = "cipherdeck-autolock";
 
-// Unlocked state held strictly in background RAM (cleared on lock or browser exit)
+// Unlocked state held strictly in background RAM (+ storage.session for Chrome MV3 SW restarts)
 let unlocked = {
   vault: null,
   password: null,
   keyfileBytes: null,
   rawBytes: null,
 };
+
+async function persistSession() {
+  if (!ext.storage?.session) return;
+  if (!unlocked.vault || !unlocked.password) {
+    await ext.storage.session.remove(["unlockedSession"]).catch(() => {});
+    return;
+  }
+  await ext.storage.session
+    .set({
+      unlockedSession: {
+        vault: unlocked.vault,
+        password: unlocked.password,
+        keyfileB64: unlocked.keyfileBytes ? bytesToBase64(unlocked.keyfileBytes) : null,
+        rawB64: unlocked.rawBytes ? bytesToBase64(unlocked.rawBytes) : null,
+      },
+    })
+    .catch(() => {});
+}
+
+async function hydrateSession() {
+  if (unlocked.vault || !ext.storage?.session) return;
+  const data = await ext.storage.session.get(["unlockedSession"]).catch(() => ({}));
+  const s = data?.unlockedSession;
+  if (s?.vault && s?.password) {
+    unlocked = {
+      vault: s.vault,
+      password: s.password,
+      keyfileBytes: s.keyfileB64 ? base64ToBytes(s.keyfileB64) : null,
+      rawBytes: s.rawB64 ? base64ToBytes(s.rawB64) : null,
+    };
+  }
+}
 
 let pendingSaves = new Map(); // tabId -> { url, hostname, title, username, password, createdAt }
 let onEditTimer = null;
@@ -48,7 +81,7 @@ function base64ToBytes(b64) {
 }
 
 async function getStorage() {
-  const data = await browser.storage.local.get([
+  const data = await ext.storage.local.get([
     "vaultB64",
     "vaultSha256",
     "syncConfig",
@@ -78,38 +111,42 @@ async function getStorage() {
 async function saveVaultBytesLocally(bytes, sha = null) {
   const computedSha = sha || (await sha256Hex(bytes));
   unlocked.rawBytes = bytes;
-  await browser.storage.local.set({
+  await ext.storage.local.set({
     vaultB64: bytesToBase64(bytes),
     vaultSha256: computedSha,
   });
+  await persistSession();
   return computedSha;
 }
 
 async function updateSyncConfig(patch) {
   const { syncConfig } = await getStorage();
   const next = { ...syncConfig, ...patch };
-  await browser.storage.local.set({ syncConfig: next });
+  await ext.storage.local.set({ syncConfig: next });
   await configureAlarms(next.syncMode);
   return next;
 }
 
 async function configureAlarms(syncMode) {
-  await browser.alarms.clear(DAILY_ALARM);
+  await ext.alarms.clear(DAILY_ALARM);
   if (syncMode === "daily") {
-    browser.alarms.create(DAILY_ALARM, { periodInMinutes: 60 * 24 });
+    ext.alarms.create(DAILY_ALARM, { periodInMinutes: 60 * 24 });
   }
 }
 
 function resetAutoLockTimer(minutes = 15) {
-  browser.alarms.clear(AUTOLOCK_ALARM);
+  ext.alarms.clear(AUTOLOCK_ALARM);
   if (unlocked.vault && minutes > 0) {
-    browser.alarms.create(AUTOLOCK_ALARM, { delayInMinutes: minutes });
+    ext.alarms.create(AUTOLOCK_ALARM, { delayInMinutes: minutes });
   }
 }
 
 function lockVault() {
   unlocked = { vault: null, password: null, keyfileBytes: null, rawBytes: null };
-  browser.alarms.clear(AUTOLOCK_ALARM);
+  ext.alarms.clear(AUTOLOCK_ALARM);
+  if (ext.storage?.session) {
+    ext.storage.session.remove(["unlockedSession"]).catch(() => {});
+  }
 }
 
 function scheduleOnEditSync() {
@@ -286,13 +323,14 @@ async function persistUnlockedVault() {
 
 function updatePendingBadge() {
   const count = pendingSaves.size;
-  browser.action.setBadgeText({ text: count > 0 ? String(count) : "" }).catch(() => {});
+  ext.action.setBadgeText({ text: count > 0 ? String(count) : "" }).catch(() => {});
   if (count > 0) {
-    browser.action.setBadgeBackgroundColor({ color: "#2563eb" }).catch(() => {});
+    ext.action.setBadgeBackgroundColor({ color: "#2563eb" }).catch(() => {});
   }
 }
 
-browser.alarms.onAlarm.addListener(async (alarm) => {
+ext.alarms.onAlarm.addListener(async (alarm) => {
+  await hydrateSession();
   if (alarm.name === AUTOLOCK_ALARM) {
     lockVault();
   } else if (alarm.name === DAILY_ALARM) {
@@ -302,7 +340,7 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-browser.tabs.onRemoved.addListener((tabId) => {
+ext.tabs.onRemoved.addListener((tabId) => {
   if (pendingSaves.delete(tabId)) {
     updatePendingBadge();
   }
@@ -314,7 +352,15 @@ async function unlockedSnapshot() {
   return { ...unlocked.vault, entries };
 }
 
-browser.runtime.onMessage.addListener(async (msg, sender) => {
+ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  handleMessage(msg, sender)
+    .then(sendResponse)
+    .catch((err) => sendResponse({ error: err?.message || String(err) }));
+  return true;
+});
+
+async function handleMessage(msg, sender) {
+  await hydrateSession();
   const tabId = sender?.tab?.id;
   switch (msg?.type) {
     case "GET_STATE": {
@@ -373,6 +419,7 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
         keyfileBytes: msg.keyfileBytes || null,
         rawBytes: st.vaultBytes,
       };
+      await persistSession();
       resetAutoLockTimer(st.autoLockMinutes);
       if (st.syncConfig.lastStatus?.includes("unlock extension to CRDT-merge")) {
         await performSync().catch(() => {});
@@ -568,7 +615,7 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
       if (host) {
         const st = await getStorage();
         if (!st.neverSaveHosts.includes(host)) {
-          await browser.storage.local.set({
+          await ext.storage.local.set({
             neverSaveHosts: [...st.neverSaveHosts, host],
           });
         }
@@ -579,9 +626,9 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
     }
 
     case "AUTOFILL_ACTIVE_TAB": {
-      const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
       if (!tabs[0]?.id) throw new Error("No active tab");
-      await browser.tabs.sendMessage(tabs[0].id, {
+      await ext.tabs.sendMessage(tabs[0].id, {
         type: "FILL_CREDENTIALS",
         username: msg.username,
         password: msg.password,

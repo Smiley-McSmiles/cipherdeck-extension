@@ -1,5 +1,6 @@
 import { matchAccountsForHost } from "./sync_client.js";
 
+const ext = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
 
 let state = null;
@@ -30,7 +31,7 @@ function setStatus(msg, isError = false) {
 }
 
 async function send(msg) {
-  const res = await browser.runtime.sendMessage(msg);
+  const res = await ext.runtime.sendMessage(msg);
   if (res?.error) throw new Error(res.error);
   return res;
 }
@@ -243,7 +244,7 @@ async function maybeOfferEmbeddedSync(embedded) {
 }
 
 async function refresh() {
-  const tabs = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  const tabs = await ext.tabs.query({ active: true, currentWindow: true }).catch(() => []);
   activeTabUrl = tabs[0]?.url || "";
   state = await send({ type: "GET_STATE" });
   $("topbarActions").hidden = !state.isUnlocked;
