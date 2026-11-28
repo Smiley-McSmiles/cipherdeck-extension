@@ -43,8 +43,8 @@
 
 ```bash
 git clone https://github.com/Smiley-McSmiles/CipherDeck.git
-git clone https://github.com/Smiley-McSmiles/cypherdeck-extension.git
-cd cypherdeck-extension
+git clone https://github.com/Smiley-McSmiles/cipherdeck-extension.git
+cd cipherdeck-extension
 
 # Install wasm32 target & wasm-pack (Fedora: sudo dnf install -y rust-std-static-wasm32-unknown-unknown)
 cargo install wasm-pack
