@@ -1,0 +1,6 @@
+dist/
+pkg/
+wasm/target/
+node_modules/
+*.xpi
+.DS_Store

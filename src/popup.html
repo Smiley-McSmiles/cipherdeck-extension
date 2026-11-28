@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CipherDeck</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="../assets/icon.svg" alt="" class="logo" />
+        <span>CipherDeck</span>
+      </div>
+      <div class="topbar-actions" id="topbarActions" hidden>
+        <button id="btnSyncQuick" class="icon-btn" title="Sync & Merge Now">↻</button>
+        <button id="btnGenTab" class="icon-btn" title="Password Generator">⚙</button>
+        <button id="btnSettingsTab" class="icon-btn" title="Sync & Settings">☁</button>
+        <button id="btnLock" class="icon-btn" title="Lock Vault">🔒</button>
+      </div>
+    </header>
+
+    <div id="statusBar" class="status-bar" hidden></div>
+
+    <!-- Welcome / First Launch -->
+    <section id="viewWelcome" class="view" hidden>
+      <h2>Welcome to CipherDeck</h2>
+      <p class="muted">Zero-knowledge <code>.cdeck</code> vault with autofill and CRDT sync.</p>
+      <div class="card stack">
+        <button id="btnWelcomeSync" class="btn primary">Sync to CipherDeck Sync Server</button>
+        <button id="btnWelcomeCreate" class="btn">Create New Local .cdeck Vault</button>
+        <label class="btn file-btn">
+          Import Local .cdeck File
+          <input id="inputImportWelcome" type="file" accept=".cdeck,.wsafe" hidden />
+        </label>
+      </div>
+      <div id="createLocalBox" class="card stack" hidden>
+        <h3>New Local Vault</h3>
+        <input id="newVaultName" type="text" placeholder="Vault Name (e.g. Personal)" value="Personal" />
+        <input id="newVaultPass" type="password" placeholder="Master Password" />
+        <input id="newVaultPassConfirm" type="password" placeholder="Confirm Master Password" />
+        <button id="btnCreateVaultSubmit" class="btn primary">Create &amp; Unlock</button>
+      </div>
+      <div id="importPasswordBox" class="card stack" hidden>
+        <h3>Unlock Imported .cdeck</h3>
+        <input id="importPass" type="password" placeholder="Master Password" />
+        <button id="btnImportSubmit" class="btn primary">Decrypt &amp; Import</button>
+      </div>
+    </section>
+
+    <!-- Unlock -->
+    <section id="viewUnlock" class="view" hidden>
+      <h2>Unlock Vault</h2>
+      <div class="card stack">
+        <input id="unlockPassword" type="password" placeholder="Master Password" autofocus />
+        <label class="muted small">Optional Keyfile:
+          <input id="unlockKeyfile" type="file" />
+        </label>
+        <button id="btnUnlockSubmit" class="btn primary">Unlock</button>
+      </div>
+    </section>
+
+    <!-- Main Vault -->
+    <section id="viewVault" class="view" hidden>
+      <div id="embeddedSyncBanner" class="banner" hidden></div>
+      <div id="pendingBanner" class="banner" hidden></div>
+
+      <div class="search-row">
+        <input id="searchInput" type="search" placeholder="Search logins &amp; notes..." />
+        <button id="btnAddEntry" class="btn primary small-btn">+ New</button>
+      </div>
+
+      <div id="siteMatchesSection" hidden>
+        <div class="section-label">Matching Current Site</div>
+        <div id="siteMatchesList" class="list"></div>
+      </div>
+
+      <div class="section-label">All Entries (<span id="entryCount">0</span>)</div>
+      <div id="entriesList" class="list"></div>
+    </section>
+
+    <!-- Add / Edit Entry -->
+    <section id="viewEditor" class="view" hidden>
+      <div class="row-between">
+        <h3 id="editorTitle">New Entry</h3>
+        <button id="btnEditorBack" class="btn small-btn">Back</button>
+      </div>
+      <div class="card stack">
+        <select id="editKind">
+          <option value="login">Login</option>
+          <option value="note">Secure Note (Markdown)</option>
+        </select>
+        <input id="editTitle" type="text" placeholder="Title (e.g. GitHub)" />
+        <input id="editUrl" type="url" placeholder="Website URL (https://...)" />
+        <input id="editUsername" type="text" placeholder="Username / Email" />
+        <div class="row">
+          <input id="editPassword" type="password" placeholder="Password" />
+          <button id="btnToggleEditPw" class="btn small-btn" type="button">👁</button>
+          <button id="btnFillGenPw" class="btn small-btn" type="button">Gen</button>
+        </div>
+        <textarea id="editNotes" rows="5" placeholder="Notes (supports Markdown)..."></textarea>
+        <div class="row-between">
+          <button id="btnDeleteEntry" class="btn danger" hidden>Delete</button>
+          <button id="btnSaveEntry" class="btn primary">Save Entry</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Password Generator -->
+    <section id="viewGenerator" class="view" hidden>
+      <div class="row-between">
+        <h3>Password Generator</h3>
+        <button class="btn small-btn back-to-vault">Back</button>
+      </div>
+      <div class="card stack">
+        <div class="gen-output" id="genOutput"></div>
+        <label class="row-between">
+          <span>Length: <strong id="genLenVal">20</strong></span>
+          <input id="genLen" type="range" min="10" max="64" value="20" />
+        </label>
+        <label><input id="genUpper" type="checkbox" checked /> Uppercase (A-Z)</label>
+        <label><input id="genLower" type="checkbox" checked /> Lowercase (a-z)</label>
+        <label><input id="genDigits" type="checkbox" checked /> Digits (0-9)</label>
+        <label><input id="genSymbols" type="checkbox" checked /> Symbols (!@#$...)</label>
+        <div class="row-between">
+          <button id="btnRegenerate" class="btn">Regenerate</button>
+          <button id="btnCopyGen" class="btn primary">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sync & Settings -->
+    <section id="viewSettings" class="view" hidden>
+      <div class="row-between">
+        <h3>Sync &amp; Settings</h3>
+        <button class="btn small-btn back-to-vault">Back</button>
+      </div>
+      <div class="card stack">
+        <input id="syncUrl" type="url" placeholder="Server URL (https://vault.example.com)" />
+        <input id="syncUser" type="text" placeholder="Sync Username" />
+        <input id="syncPass" type="password" placeholder="Sync Password (separate from Master Password)" />
+        <button id="btnSignInSync" class="btn">Sign In &amp; Fetch Token</button>
+        <input id="syncToken" type="password" placeholder="Bearer Token (auto-filled on sign-in)" />
+        <div class="row">
+          <input id="syncVaultId" type="text" placeholder="Vault ID (default)" />
+          <button id="btnBrowseVaults" class="btn small-btn">Browse</button>
+        </div>
+        <select id="remoteVaultPicker" hidden></select>
+
+        <label class="muted small">Automatic Backup Mode</label>
+        <select id="syncMode">
+          <option value="off">Off / Manual</option>
+          <option value="daily">Daily automatic backup</option>
+          <option value="on_edit">After every new account or edit</option>
+        </select>
+
+        <label><input id="embedSyncConfig" type="checkbox" /> Embed sync config inside .cdeck</label>
+        <div class="muted small" id="syncStatusText">Status: Never synced</div>
+
+        <div class="row-between">
+          <button id="btnSaveSyncCfg" class="btn">Save Settings</button>
+          <button id="btnSyncNow" class="btn primary">Sync &amp; Merge Now</button>
+        </div>
+        <div class="row-between">
+          <button id="btnPullRemote" class="btn">Pull &amp; Unlock Remote Vault</button>
+          <button id="btnExportCdeck" class="btn">Export .cdeck</button>
+        </div>
+        <div id="pullPromptBox" class="card stack" hidden>
+          <div class="small">Enter Vault Master Password to decrypt the remote <code>.cdeck</code>:</div>
+          <input id="pullMasterPass" type="password" placeholder="Vault Master Password" />
+          <div class="row-between">
+            <button id="btnPullCancel" class="btn small-btn" type="button">Cancel</button>
+            <button id="btnPullConfirm" class="btn primary small-btn" type="button">Decrypt &amp; Unlock</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,254 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+use vault_core::{
+    decrypt_vault, encrypt_vault, merge_vaults, Card, CardKind, Credentials, Hlc, KdfParams,
+    MergeOptions, SourceVaultInput, Vault,
+};
+use wasm_bindgen::prelude::*;
+use zeroize::Zeroizing;
+
+fn make_creds(password: &str, keyfile: Option<&[u8]>) -> Credentials {
+    Credentials {
+        password: Zeroizing::new(password.to_string()),
+        keyfile_bytes: keyfile.filter(|k| !k.is_empty()).map(|k| Zeroizing::new(k.to_vec())),
+    }
+}
+
+fn kdf_from_str(preset: Option<&str>) -> KdfParams {
+    match preset {
+        Some("balanced") => KdfParams::balanced(),
+        Some("fast") => KdfParams::test_fast(),
+        _ => KdfParams::strong(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CardDto {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub deleted: bool,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+fn card_to_dto(card: &Card) -> CardDto {
+    let kind = match card.kind.value {
+        CardKind::Login => "login",
+        CardKind::Note => "note",
+    };
+    let updated_at = [
+        card.title.hlc.unix_ms,
+        card.username.hlc.unix_ms,
+        card.password.hlc.unix_ms,
+        card.url.hlc.unix_ms,
+        card.notes_markdown.hlc.unix_ms,
+        card.created_at_ms,
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(card.created_at_ms);
+
+    CardDto {
+        id: card.id.to_string(),
+        kind: kind.to_string(),
+        title: card.title.value.clone(),
+        username: card.username.value.clone(),
+        password: card.password.value.clone(),
+        email: card.email.value.clone(),
+        url: card.url.value.clone(),
+        notes: card.notes_markdown.value.clone(),
+        folder: card.folder.value.clone(),
+        tags: card.tags.value.clone(),
+        favorite: card.favorite.value,
+        deleted: card.deleted.is_some(),
+        updated_at,
+    }
+}
+
+#[wasm_bindgen]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
+#[wasm_bindgen]
+pub fn create_new_vault_json(
+    name: &str,
+    password: &str,
+    keyfile: Option<Vec<u8>>,
+    kdf_preset: Option<String>,
+) -> Result<String, JsValue> {
+    let mut vault = Vault::new(name, "Firefox Extension");
+    let creds = make_creds(password, keyfile.as_deref());
+    let kdf = kdf_from_str(kdf_preset.as_deref());
+    let encrypted =
+        encrypt_vault(&mut vault, &creds, kdf).map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    let out = serde_json::json!({
+        "vault": vault,
+        "bytes": encrypted,
+        "sha256": sha256_hex(&encrypted),
+    });
+    Ok(out.to_string())
+}
+
+#[wasm_bindgen]
+pub fn decrypt_cdeck_json(
+    bytes: &[u8],
+    password: &str,
+    keyfile: Option<Vec<u8>>,
+) -> Result<String, JsValue> {
+    let creds = make_creds(password, keyfile.as_deref());
+    let dec = decrypt_vault(bytes, &creds).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&dec.vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn encrypt_cdeck_bytes(
+    vault_json: &str,
+    password: &str,
+    keyfile: Option<Vec<u8>>,
+    kdf_preset: Option<String>,
+) -> Result<Vec<u8>, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let creds = make_creds(password, keyfile.as_deref());
+    let kdf = kdf_from_str(kdf_preset.as_deref());
+    encrypt_vault(&mut vault, &creds, kdf).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn list_cards_json(vault_json: &str) -> Result<String, JsValue> {
+    let vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let list: Vec<CardDto> = vault.cards.values().map(card_to_dto).collect();
+    serde_json::to_string(&list).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn upsert_card_in_vault_json(vault_json: &str, card_json: &str) -> Result<String, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let dto: CardDto =
+        serde_json::from_str(card_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    let dev_id = vault.device_id;
+    let dev_name = vault.device_name.clone();
+    let kind = if dto.kind == "note" {
+        CardKind::Note
+    } else {
+        CardKind::Login
+    };
+
+    let uuid = Uuid::parse_str(&dto.id).unwrap_or_else(|_| Uuid::new_v4());
+    let card = vault.cards.entry(uuid).or_insert_with(|| {
+        let mut c = Card::new(kind, dev_id, &dev_name, dto.title.clone());
+        c.id = uuid;
+        c
+    });
+
+    const MAX_HIST: usize = 16;
+    card.kind.set(kind, dev_id, &dev_name, MAX_HIST);
+    card.title.set(dto.title, dev_id, &dev_name, MAX_HIST);
+    card.username.set(dto.username, dev_id, &dev_name, MAX_HIST);
+    card.password.set(dto.password, dev_id, &dev_name, MAX_HIST);
+    card.email.set(dto.email, dev_id, &dev_name, MAX_HIST);
+    card.url.set(dto.url, dev_id, &dev_name, MAX_HIST);
+    card.notes_markdown
+        .set(dto.notes, dev_id, &dev_name, MAX_HIST);
+    card.folder.set(dto.folder, dev_id, &dev_name, MAX_HIST);
+    card.tags.set(dto.tags, dev_id, &dev_name, MAX_HIST);
+    card.favorite.set(dto.favorite, dev_id, &dev_name, MAX_HIST);
+    card.deleted = None;
+
+    serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn delete_card_in_vault_json(vault_json: &str, card_id: &str) -> Result<String, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    if let Ok(uuid) = Uuid::parse_str(card_id) {
+        let dev_id = vault.device_id;
+        if let Some(card) = vault.cards.get_mut(&uuid) {
+            card.deleted = Some(Hlc::now(dev_id));
+        }
+    }
+    serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn merge_cdeck_with_remote_json(
+    local_vault_json: &str,
+    remote_bytes: &[u8],
+    password: &str,
+    keyfile: Option<Vec<u8>>,
+    kdf_preset: Option<String>,
+) -> Result<String, JsValue> {
+    let local_vault: Vault =
+        serde_json::from_str(local_vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let creds = make_creds(password, keyfile.as_deref());
+    let remote_dec = decrypt_vault(remote_bytes, &creds)
+        .map_err(|e| JsValue::from_str(&format!("Remote decrypt failed: {e}")))?;
+
+    let inputs = [
+        SourceVaultInput {
+            label: "Local".to_string(),
+            vault: local_vault.clone(),
+        },
+        SourceVaultInput {
+            label: "Remote".to_string(),
+            vault: remote_dec.vault,
+        },
+    ];
+    let mut outcome = merge_vaults(
+        &inputs,
+        None,
+        &local_vault.device_name,
+        &MergeOptions::default(),
+    );
+
+    let temp_dev_id = outcome.merged.device_id;
+    if temp_dev_id != local_vault.device_id {
+        outcome.merged.trusted_devices.remove(&temp_dev_id);
+        outcome.merged.device_id = local_vault.device_id;
+        outcome.merged.signing_seed = local_vault.signing_seed;
+    }
+    if outcome.merged.sync_config.is_none() {
+        outcome.merged.sync_config = local_vault.sync_config;
+    }
+
+    let kdf = kdf_from_str(kdf_preset.as_deref());
+    let merged_bytes = encrypt_vault(&mut outcome.merged, &creds, kdf)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    let out = serde_json::json!({
+        "vault": outcome.merged,
+        "bytes": merged_bytes,
+        "sha256": sha256_hex(&merged_bytes),
+    });
+    Ok(out.to_string())
+}
