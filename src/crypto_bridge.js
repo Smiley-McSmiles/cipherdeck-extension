@@ -1,24 +1,18 @@
-let wasmMod = null;
+import initWasm, * as wasmExports from "../pkg/cipherdeck_wasm.js";
+
 let wasmInitPromise = null;
 
 export async function ensureWasmReady() {
-  if (wasmMod) return wasmMod;
   if (!wasmInitPromise) {
     wasmInitPromise = (async () => {
-      try {
-        const mod = await import("../pkg/cipherdeck_wasm.js");
-        if (typeof mod.default === "function") {
-          await mod.default();
-        }
-        wasmMod = mod;
-        return mod;
-      } catch (err) {
-        wasmInitPromise = null;
-        throw new Error(
-          `CipherDeck WASM module (pkg/cipherdeck_wasm.js) is not built yet. Run ./build-wasm.sh first. (${err?.message || err})`
-        );
-      }
-    })();
+      await initWasm();
+      return wasmExports;
+    })().catch((err) => {
+      wasmInitPromise = null;
+      throw new Error(
+        `Failed to initialize CipherDeck WASM module: ${err?.message || err}`
+      );
+    });
   }
   return wasmInitPromise;
 }
