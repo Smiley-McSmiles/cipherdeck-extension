@@ -5,8 +5,12 @@ const $ = (id) => document.getElementById(id);
 
 let state = null;
 let editingId = null;
+let editingMeta = {};
 let importedBytes = null;
 let activeTabUrl = "";
+let currentFilter = "all"; // "all" | "trash"
+let selectionMode = false;
+let selectedIds = new Set();
 
 const views = ["viewWelcome", "viewUnlock", "viewVault", "viewEditor", "viewGenerator", "viewSettings"];
 
@@ -56,9 +60,53 @@ async function copyWithAutoClear(text, label) {
   }, 30000);
 }
 
+function toggleEntrySelection(id) {
+  if (selectedIds.has(id)) {
+    selectedIds.delete(id);
+  } else {
+    selectedIds.add(id);
+  }
+  renderVault();
+}
+
+function getFilteredEntries() {
+  const allEntries = state?.vault?.entries || [];
+  const baseEntries = currentFilter === "trash"
+    ? allEntries.filter((e) => e.deleted)
+    : allEntries.filter((e) => !e.deleted);
+  const query = $("searchInput").value.trim().toLowerCase();
+  const filtered = query
+    ? baseEntries.filter(
+        (e) =>
+          (e.title || "").toLowerCase().includes(query) ||
+          (e.username || "").toLowerCase().includes(query) ||
+          (e.url || "").toLowerCase().includes(query) ||
+          (e.notes || "").toLowerCase().includes(query) ||
+          (e.custom_fields || []).some((cf) => (cf.key || "").toLowerCase().includes(query))
+      )
+    : baseEntries;
+  return { allEntries, baseEntries, filtered, query };
+}
+
 function renderEntryRow(entry, isSiteMatch = false) {
   const row = document.createElement("div");
   row.className = "entry-item";
+  const inSelect = selectionMode && !isSiteMatch;
+  if (inSelect && selectedIds.has(entry.id)) {
+    row.classList.add("selected");
+  }
+
+  if (inSelect) {
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "entry-checkbox";
+    cb.checked = selectedIds.has(entry.id);
+    cb.onclick = (e) => {
+      e.stopPropagation();
+      toggleEntrySelection(entry.id);
+    };
+    row.appendChild(cb);
+  }
 
   const meta = document.createElement("div");
   meta.className = "entry-meta";
@@ -69,18 +117,29 @@ function renderEntryRow(entry, isSiteMatch = false) {
   sub.className = "entry-sub";
   sub.textContent = entry.kind === "note" ? "Secure Note" : entry.username || entry.url || "";
   meta.append(title, sub);
-  meta.onclick = () => openEditor(entry);
+  meta.onclick = () => {
+    if (inSelect) {
+      toggleEntrySelection(entry.id);
+    } else {
+      openEditor(entry);
+    }
+  };
 
   const actions = document.createElement("div");
   actions.className = "entry-actions";
 
-  if (entry.kind === "login") {
+  if (!inSelect && !entry.deleted && entry.kind === "login") {
     if (isSiteMatch) {
       const fillBtn = document.createElement("button");
       fillBtn.className = "btn primary small-btn";
       fillBtn.textContent = "Fill";
       fillBtn.onclick = async () => {
-        await send({ type: "AUTOFILL_ACTIVE_TAB", username: entry.username, password: entry.password });
+        await send({
+          type: "AUTOFILL_ACTIVE_TAB",
+          username: entry.username,
+          password: entry.password,
+          custom_fields: entry.custom_fields || [],
+        });
         window.close();
       };
       actions.appendChild(fillBtn);
@@ -106,19 +165,23 @@ function renderEntryRow(entry, isSiteMatch = false) {
 }
 
 function renderVault() {
-  const entries = (state.vault?.entries || []).filter((e) => !e.deleted);
-  const query = $("searchInput").value.trim().toLowerCase();
-  const filtered = query
-    ? entries.filter(
-        (e) =>
-          (e.title || "").toLowerCase().includes(query) ||
-          (e.username || "").toLowerCase().includes(query) ||
-          (e.url || "").toLowerCase().includes(query) ||
-          (e.notes || "").toLowerCase().includes(query)
-      )
-    : entries;
+  const { allEntries, baseEntries, filtered, query } = getFilteredEntries();
+  const activeEntries = allEntries.filter((e) => !e.deleted);
+  const trashedEntries = allEntries.filter((e) => e.deleted);
 
-  const matches = matchAccountsForHost(entries, activeTabUrl);
+  $("btnFilterAll").textContent = `All (${activeEntries.length})`;
+  $("btnFilterTrash").textContent = `Trash (${trashedEntries.length})`;
+  $("btnFilterAll").classList.toggle("active", currentFilter === "all");
+  $("btnFilterTrash").classList.toggle("active", currentFilter === "trash");
+
+  const validIds = new Set(baseEntries.map((e) => e.id));
+  for (const id of Array.from(selectedIds)) {
+    if (!validIds.has(id)) selectedIds.delete(id);
+  }
+
+  const matches = currentFilter === "all" && !selectionMode
+    ? matchAccountsForHost(activeEntries, activeTabUrl)
+    : [];
   const matchSec = $("siteMatchesSection");
   const matchList = $("siteMatchesList");
   matchList.innerHTML = "";
@@ -129,10 +192,28 @@ function renderVault() {
     matchSec.hidden = true;
   }
 
+  $("entriesSectionLabel").textContent = currentFilter === "trash" ? "Trash" : "All Entries";
   $("entryCount").textContent = String(filtered.length);
   const list = $("entriesList");
   list.innerHTML = "";
   for (const e of filtered) list.appendChild(renderEntryRow(e, false));
+
+  $("btnSelectMode").classList.toggle("active", selectionMode);
+  $("btnSelectMode").textContent = selectionMode ? "Done" : "Select";
+
+  const bulkBar = $("bulkActionBar");
+  bulkBar.hidden = !selectionMode;
+  if (selectionMode) {
+    $("selectedCount").textContent = `${selectedIds.size} selected`;
+    const allVisibleSelected = filtered.length > 0 && filtered.every((e) => selectedIds.has(e.id));
+    $("btnSelectAll").textContent = allVisibleSelected ? "Deselect All" : "Select All";
+    $("btnBulkTrash").hidden = currentFilter !== "all";
+    $("btnBulkRestore").hidden = currentFilter !== "trash";
+    $("btnBulkPurge").hidden = currentFilter !== "trash";
+    $("btnBulkTrash").disabled = selectedIds.size === 0;
+    $("btnBulkRestore").disabled = selectedIds.size === 0;
+    $("btnBulkPurge").disabled = selectedIds.size === 0;
+  }
 
   // Pending new-account save banner (captured while locked)
   const banner = $("pendingBanner");
@@ -166,16 +247,118 @@ function renderVault() {
   }
 }
 
+function addCustomAttrRow({ key = "", value = "", secret = false } = {}) {
+  const list = $("editCustomAttrsList");
+  const row = document.createElement("div");
+  row.className = "custom-attr-row";
+
+  const top = document.createElement("div");
+  top.className = "row";
+
+  const keyInput = document.createElement("input");
+  keyInput.type = "text";
+  keyInput.className = "custom-attr-key";
+  keyInput.placeholder = "Name (e.g. PIN, API Key)";
+  keyInput.value = key;
+
+  let isSecret = Boolean(secret);
+
+  const secretBtn = document.createElement("button");
+  secretBtn.type = "button";
+  secretBtn.className = `btn small-btn${isSecret ? " active" : ""}`;
+  secretBtn.textContent = "🔒";
+  secretBtn.title = "Mark as sensitive";
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn small-btn";
+  delBtn.textContent = "✕";
+  delBtn.title = "Remove attribute";
+  delBtn.onclick = () => row.remove();
+
+  top.append(keyInput, secretBtn, delBtn);
+
+  const bottom = document.createElement("div");
+  bottom.className = "row";
+
+  const valInput = document.createElement("input");
+  valInput.type = isSecret ? "password" : "text";
+  valInput.className = "custom-attr-val";
+  valInput.placeholder = "Value";
+  valInput.value = value;
+
+  const eyeBtn = document.createElement("button");
+  eyeBtn.type = "button";
+  eyeBtn.className = "btn small-btn";
+  eyeBtn.textContent = "👁";
+  eyeBtn.title = "Reveal / hide value";
+  eyeBtn.onclick = () => {
+    valInput.type = valInput.type === "password" ? "text" : "password";
+  };
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "btn small-btn";
+  copyBtn.textContent = "Copy";
+  copyBtn.onclick = () => {
+    const label = keyInput.value.trim() || "Attribute";
+    copyWithAutoClear(valInput.value, label);
+  };
+
+  secretBtn.onclick = () => {
+    isSecret = !isSecret;
+    secretBtn.classList.toggle("active", isSecret);
+    secretBtn.setAttribute("aria-pressed", String(isSecret));
+    valInput.type = isSecret ? "password" : "text";
+  };
+  secretBtn.setAttribute("aria-pressed", String(isSecret));
+
+  bottom.append(valInput, eyeBtn, copyBtn);
+  row.append(top, bottom);
+  list.appendChild(row);
+}
+
+function collectCustomAttrs() {
+  const rows = $("editCustomAttrsList").querySelectorAll(".custom-attr-row");
+  const out = [];
+  for (const row of rows) {
+    const key = row.querySelector(".custom-attr-key")?.value.trim() || "";
+    if (!key) continue;
+    const value = row.querySelector(".custom-attr-val")?.value ?? "";
+    const secret = row.querySelector("[aria-pressed]")?.getAttribute("aria-pressed") === "true";
+    out.push({ key, value, secret });
+  }
+  return out;
+}
+
 function openEditor(entry = null) {
   editingId = entry?.id || null;
-  $("editorTitle").textContent = entry ? "Edit Entry" : "New Entry";
+  editingMeta = entry
+    ? {
+        email: entry.email || "",
+        folder: entry.folder || "",
+        tags: entry.tags || [],
+        favorite: Boolean(entry.favorite),
+      }
+    : {};
+  const isTrashed = Boolean(entry?.deleted);
+  $("editorTitle").textContent = entry ? (isTrashed ? "Trashed Entry" : "Edit Entry") : "New Entry";
   $("editKind").value = entry?.kind || "login";
   $("editTitle").value = entry?.title || "";
   $("editUrl").value = entry?.url || (entry ? "" : activeTabUrl);
   $("editUsername").value = entry?.username || "";
   $("editPassword").value = entry?.password || "";
   $("editNotes").value = entry?.notes || "";
-  $("btnDeleteEntry").hidden = !entry;
+  $("editCustomAttrsList").innerHTML = "";
+  for (const cf of entry?.custom_fields || []) {
+    addCustomAttrRow(cf);
+  }
+  $("btnSaveEntry").hidden = isTrashed;
+  $("btnDeleteEntry").hidden = !entry || isTrashed;
+  $("btnRestoreEntry").hidden = !entry || !isTrashed;
+  $("btnPurgeEntry").hidden = !entry || !isTrashed;
+  resetConfirmButton($("btnDeleteEntry"), "Delete");
+  resetConfirmButton($("btnPurgeEntry"), "Delete Permanently");
   showView("viewEditor");
 }
 
@@ -348,12 +531,121 @@ $("btnUnlockSubmit").onclick = async () => {
   }
 };
 
+const confirmTimers = new WeakMap();
+
+function resetConfirmButton(btn, defaultLabel) {
+  const timer = confirmTimers.get(btn);
+  if (timer) clearTimeout(timer);
+  confirmTimers.delete(btn);
+  btn.dataset.confirmPending = "";
+  btn.textContent = defaultLabel;
+}
+
+function wireTwoStepConfirm(btn, defaultLabel, confirmLabel, onConfirm) {
+  btn.onclick = async () => {
+    if (btn.dataset.confirmPending !== "1") {
+      btn.dataset.confirmPending = "1";
+      btn.textContent = confirmLabel;
+      const timer = setTimeout(() => resetConfirmButton(btn, defaultLabel), 4000);
+      confirmTimers.set(btn, timer);
+      return;
+    }
+    resetConfirmButton(btn, defaultLabel);
+    try {
+      await onConfirm();
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  };
+}
+
 $("searchInput").oninput = () => renderVault();
 $("btnAddEntry").onclick = () => openEditor(null);
+
+function setFilter(nextFilter) {
+  if (currentFilter === nextFilter) return;
+  currentFilter = nextFilter;
+  selectedIds.clear();
+  resetConfirmButton($("btnBulkPurge"), "Delete Permanently");
+  renderVault();
+}
+
+$("btnFilterAll").onclick = () => setFilter("all");
+$("btnFilterTrash").onclick = () => setFilter("trash");
+
+$("btnSelectMode").onclick = () => {
+  selectionMode = !selectionMode;
+  if (!selectionMode) selectedIds.clear();
+  resetConfirmButton($("btnBulkPurge"), "Delete Permanently");
+  renderVault();
+};
+
+$("btnClearSelection").onclick = () => {
+  selectionMode = false;
+  selectedIds.clear();
+  resetConfirmButton($("btnBulkPurge"), "Delete Permanently");
+  renderVault();
+};
+
+$("btnSelectAll").onclick = () => {
+  const { filtered } = getFilteredEntries();
+  const allSelected = filtered.length > 0 && filtered.every((e) => selectedIds.has(e.id));
+  if (allSelected) {
+    for (const e of filtered) selectedIds.delete(e.id);
+  } else {
+    for (const e of filtered) selectedIds.add(e.id);
+  }
+  renderVault();
+};
+
+$("btnBulkTrash").onclick = async () => {
+  try {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    await send({ type: "BULK_TRASH_ENTRIES", ids });
+    selectedIds.clear();
+    selectionMode = false;
+    await refresh();
+    setStatus(`Moved ${ids.length} ${ids.length === 1 ? "entry" : "entries"} to Trash`);
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+};
+
+$("btnBulkRestore").onclick = async () => {
+  try {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    await send({ type: "BULK_RESTORE_ENTRIES", ids });
+    selectedIds.clear();
+    selectionMode = false;
+    await refresh();
+    setStatus(`Restored ${ids.length} ${ids.length === 1 ? "entry" : "entries"}`);
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+};
+
+wireTwoStepConfirm(
+  $("btnBulkPurge"),
+  "Delete Permanently",
+  "Confirm Permanent Delete?",
+  async () => {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    await send({ type: "BULK_PURGE_ENTRIES", ids });
+    selectedIds.clear();
+    selectionMode = false;
+    await refresh();
+    setStatus(`Permanently deleted ${ids.length} ${ids.length === 1 ? "entry" : "entries"}`);
+  }
+);
+
 $("btnEditorBack").onclick = () => showView("viewVault");
 $("btnToggleEditPw").onclick = () => {
   $("editPassword").type = $("editPassword").type === "password" ? "text" : "password";
 };
+$("btnAddCustomAttr").onclick = () => addCustomAttrRow();
 $("btnFillGenPw").onclick = () => {
   $("editPassword").value = generatePassword(20);
 };
@@ -370,6 +662,11 @@ $("btnSaveEntry").onclick = async () => {
         username: $("editUsername").value.trim(),
         password: $("editPassword").value,
         notes: $("editNotes").value,
+        email: editingMeta.email || "",
+        folder: editingMeta.folder || "",
+        tags: editingMeta.tags || [],
+        favorite: Boolean(editingMeta.favorite),
+        custom_fields: collectCustomAttrs(),
       },
     });
     await refresh();
@@ -378,25 +675,40 @@ $("btnSaveEntry").onclick = async () => {
   }
 };
 
-let confirmDeletePending = false;
-$("btnDeleteEntry").onclick = async () => {
+wireTwoStepConfirm($("btnDeleteEntry"), "Delete", "Confirm Delete?", async () => {
   if (!editingId) return;
-  if (!confirmDeletePending) {
-    confirmDeletePending = true;
-    $("btnDeleteEntry").textContent = "Confirm Delete?";
-    setTimeout(() => {
-      confirmDeletePending = false;
-      $("btnDeleteEntry").textContent = "Delete";
-    }, 4000);
-    return;
-  }
-  confirmDeletePending = false;
-  $("btnDeleteEntry").textContent = "Delete";
   await send({ type: "DELETE_ENTRY", id: editingId });
   await refresh();
+  setStatus("Moved entry to Trash");
+});
+
+$("btnRestoreEntry").onclick = async () => {
+  if (!editingId) return;
+  try {
+    await send({ type: "RESTORE_ENTRY", id: editingId });
+    await refresh();
+    setStatus("Entry restored");
+  } catch (e) {
+    setStatus(e.message, true);
+  }
 };
 
+wireTwoStepConfirm(
+  $("btnPurgeEntry"),
+  "Delete Permanently",
+  "Confirm Permanent Delete?",
+  async () => {
+    if (!editingId) return;
+    await send({ type: "PURGE_ENTRY", id: editingId });
+    await refresh();
+    setStatus("Entry permanently deleted");
+  }
+);
+
 $("btnLock").onclick = async () => {
+  selectionMode = false;
+  selectedIds.clear();
+  currentFilter = "all";
   await send({ type: "LOCK_VAULT" });
   await refresh();
 };

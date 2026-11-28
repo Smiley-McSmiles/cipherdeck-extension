@@ -59,6 +59,16 @@ export async function deleteCardInVault(vault, cardId) {
   return JSON.parse(mod.delete_card_in_vault_json(JSON.stringify(vault), cardId));
 }
 
+export async function restoreCardInVault(vault, cardId) {
+  const mod = await ensureWasmReady();
+  return JSON.parse(mod.restore_card_in_vault_json(JSON.stringify(vault), cardId));
+}
+
+export async function purgeCardInVault(vault, cardId) {
+  const mod = await ensureWasmReady();
+  return JSON.parse(mod.purge_card_in_vault_json(JSON.stringify(vault), cardId));
+}
+
 export async function mergeCdeckWithRemote(localVault, remoteBytes, password, keyfileBytes = null, kdfPreset = "strong") {
   const mod = await ensureWasmReady();
   const parsed = JSON.parse(

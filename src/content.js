@@ -13,12 +13,76 @@
 
   function setInputValue(input, value) {
     if (!input || value == null) return;
-    const proto = window.HTMLInputElement.prototype;
+    const proto =
+      input instanceof HTMLTextAreaElement
+        ? window.HTMLTextAreaElement.prototype
+        : input instanceof HTMLSelectElement
+          ? window.HTMLSelectElement.prototype
+          : window.HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     if (setter) setter.call(input, value);
     else input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function normalizeFieldKey(str) {
+    return (str || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+
+  function getFieldLabels(el) {
+    const labels = [];
+    if (el.name) labels.push(el.name);
+    if (el.id) {
+      labels.push(el.id);
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl?.textContent) labels.push(lbl.textContent);
+    }
+    const parentLabel = el.closest("label");
+    if (parentLabel?.textContent) labels.push(parentLabel.textContent);
+    if (el.placeholder) labels.push(el.placeholder);
+    const aria = el.getAttribute("aria-label");
+    if (aria) labels.push(aria);
+    if (el.autocomplete && el.autocomplete !== "off") labels.push(el.autocomplete);
+    return labels.map(normalizeFieldKey).filter(Boolean);
+  }
+
+  function fillCustomFields(scope, customFields, usedInputs) {
+    if (!Array.isArray(customFields) || customFields.length === 0) return false;
+    const candidates = Array.from(
+      scope.querySelectorAll("input, textarea, select")
+    ).filter((el) => {
+      if (usedInputs.has(el) || !isVisible(el) || el.disabled || el.readOnly) return false;
+      if (el instanceof HTMLInputElement) {
+        const t = (el.type || "text").toLowerCase();
+        if (["hidden", "submit", "button", "reset", "image", "file", "checkbox", "radio"].includes(t)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    let filledAny = false;
+    for (const cf of customFields) {
+      const keyNorm = normalizeFieldKey(cf?.key);
+      if (!keyNorm || cf?.value == null || cf.value === "") continue;
+      let match = candidates.find(
+        (el) => !usedInputs.has(el) && getFieldLabels(el).some((lbl) => lbl === keyNorm)
+      );
+      if (!match) {
+        match = candidates.find(
+          (el) =>
+            !usedInputs.has(el) &&
+            getFieldLabels(el).some((lbl) => lbl.includes(keyNorm) || keyNorm.includes(lbl))
+        );
+      }
+      if (match) {
+        setInputValue(match, cf.value);
+        usedInputs.add(match);
+        filledAny = true;
+      }
+    }
+    return filledAny;
   }
 
   function findUsernameInput(pwInput) {
@@ -44,15 +108,28 @@
     return Array.from(scope.querySelectorAll('input[type="password"]')).filter(isVisible);
   }
 
-  function fillForm(username, password, anchorPw = null) {
+  function fillForm(username, password, anchorPw = null, customFields = []) {
     const pws = anchorPw ? [anchorPw] : findPasswordInputs();
-    if (pws.length === 0) return false;
-    const userField = findUsernameInput(pws[0]);
-    if (userField && username) setInputValue(userField, username);
-    for (const pw of pws) {
-      setInputValue(pw, password);
+    const usedInputs = new Set();
+    let filled = false;
+    if (pws.length > 0) {
+      const userField = findUsernameInput(pws[0]);
+      if (userField && username) {
+        setInputValue(userField, username);
+        usedInputs.add(userField);
+        filled = true;
+      }
+      for (const pw of pws) {
+        setInputValue(pw, password);
+        usedInputs.add(pw);
+        filled = true;
+      }
     }
-    return true;
+    const scope = pws[0]?.form || document;
+    if (fillCustomFields(scope, customFields, usedInputs)) {
+      filled = true;
+    }
+    return filled;
   }
 
   function closeDropdown() {
@@ -107,7 +184,12 @@
         btn.append(title, user);
         btn.addEventListener("mousedown", (e) => {
           e.preventDefault();
-          fillForm(acc.username, acc.password, targetInput.type === "password" ? targetInput : null);
+          fillForm(
+            acc.username,
+            acc.password,
+            targetInput.type === "password" ? targetInput : null,
+            acc.custom_fields || []
+          );
           closeDropdown();
         });
         box.appendChild(btn);
@@ -245,7 +327,7 @@
 
   ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "FILL_CREDENTIALS") {
-      sendResponse({ ok: fillForm(msg.username, msg.password) });
+      sendResponse({ ok: fillForm(msg.username, msg.password, null, msg.custom_fields || []) });
     }
   });
 })();

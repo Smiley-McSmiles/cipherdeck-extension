@@ -12,6 +12,8 @@ import {
   encryptCdeck,
   listCards,
   mergeCdeckWithRemote,
+  purgeCardInVault,
+  restoreCardInVault,
   sha256Hex,
   upsertCardInVault,
 } from "./crypto_bridge.js";
@@ -352,6 +354,16 @@ async function unlockedSnapshot() {
   return { ...unlocked.vault, entries };
 }
 
+async function applyVaultCardMutation(ids, mutator) {
+  if (!unlocked.vault) throw new Error("Vault is locked");
+  const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : []).filter(Boolean)));
+  for (const id of uniqueIds) {
+    unlocked.vault = await mutator(unlocked.vault, id);
+  }
+  await persistUnlockedVault();
+  return { ok: true, vault: await unlockedSnapshot() };
+}
+
 ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   handleMessage(msg, sender)
     .then(sendResponse)
@@ -447,17 +459,29 @@ async function handleMessage(msg, sender) {
         folder: entry.folder || "",
         tags: entry.tags || [],
         favorite: Boolean(entry.favorite),
+        custom_fields: Array.isArray(entry.custom_fields) ? entry.custom_fields : [],
       });
       await persistUnlockedVault();
       return { ok: true, vault: await unlockedSnapshot() };
     }
 
-    case "DELETE_ENTRY": {
-      if (!unlocked.vault) throw new Error("Vault is locked");
-      unlocked.vault = await deleteCardInVault(unlocked.vault, msg.id);
-      await persistUnlockedVault();
-      return { ok: true, vault: await unlockedSnapshot() };
-    }
+    case "DELETE_ENTRY":
+      return applyVaultCardMutation([msg.id], deleteCardInVault);
+
+    case "RESTORE_ENTRY":
+      return applyVaultCardMutation([msg.id], restoreCardInVault);
+
+    case "PURGE_ENTRY":
+      return applyVaultCardMutation([msg.id], purgeCardInVault);
+
+    case "BULK_TRASH_ENTRIES":
+      return applyVaultCardMutation(msg.ids, deleteCardInVault);
+
+    case "BULK_RESTORE_ENTRIES":
+      return applyVaultCardMutation(msg.ids, restoreCardInVault);
+
+    case "BULK_PURGE_ENTRIES":
+      return applyVaultCardMutation(msg.ids, purgeCardInVault);
 
     case "UPDATE_SYNC_CONFIG": {
       const next = await updateSyncConfig(msg.patch || {});
@@ -534,6 +558,7 @@ async function handleMessage(msg, sender) {
           username: a.username,
           password: a.password,
           url: a.url,
+          custom_fields: a.custom_fields || [],
         })),
       };
     }
@@ -588,6 +613,7 @@ async function handleMessage(msg, sender) {
         folder: existing ? existing.folder : "",
         tags: existing ? existing.tags : [],
         favorite: existing ? existing.favorite : false,
+        custom_fields: existing ? existing.custom_fields || [] : [],
       });
       if (msg.tabId != null) pendingSaves.delete(msg.tabId);
       if (tabId != null) pendingSaves.delete(tabId);
@@ -632,6 +658,7 @@ async function handleMessage(msg, sender) {
         type: "FILL_CREDENTIALS",
         username: msg.username,
         password: msg.password,
+        custom_fields: msg.custom_fields || [],
       });
       return { ok: true };
     }

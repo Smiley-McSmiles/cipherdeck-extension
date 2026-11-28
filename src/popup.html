@@ -70,13 +70,36 @@
         <button id="btnAddEntry" class="btn primary small-btn">+ New</button>
       </div>
 
+      <div class="filter-bar">
+        <div class="filter-pills">
+          <button id="btnFilterAll" class="pill-btn active" type="button">All</button>
+          <button id="btnFilterTrash" class="pill-btn" type="button">Trash</button>
+        </div>
+        <button id="btnSelectMode" class="btn small-btn" type="button">Select</button>
+      </div>
+
       <div id="siteMatchesSection" hidden>
         <div class="section-label">Matching Current Site</div>
         <div id="siteMatchesList" class="list"></div>
       </div>
 
-      <div class="section-label">All Entries (<span id="entryCount">0</span>)</div>
+      <div class="section-label"><span id="entriesSectionLabel">All Entries</span> (<span id="entryCount">0</span>)</div>
       <div id="entriesList" class="list"></div>
+
+      <div id="bulkActionBar" class="bulk-bar" hidden>
+        <div class="row-between">
+          <span id="selectedCount" class="small">0 selected</span>
+          <div class="row">
+            <button id="btnSelectAll" class="btn small-btn" type="button">Select All</button>
+            <button id="btnClearSelection" class="btn small-btn" type="button">Cancel</button>
+          </div>
+        </div>
+        <div class="row-between bulk-actions-row">
+          <button id="btnBulkTrash" class="btn danger small-btn" type="button" hidden>Move to Trash</button>
+          <button id="btnBulkRestore" class="btn primary small-btn" type="button" hidden>Restore</button>
+          <button id="btnBulkPurge" class="btn danger small-btn" type="button" hidden>Delete Permanently</button>
+        </div>
+      </div>
     </section>
 
     <!-- Add / Edit Entry -->
@@ -98,9 +121,20 @@
           <button id="btnToggleEditPw" class="btn small-btn" type="button">👁</button>
           <button id="btnFillGenPw" class="btn small-btn" type="button">Gen</button>
         </div>
+        <div class="custom-attrs-section">
+          <div class="row-between">
+            <span class="section-label" style="margin:0;">Custom Attributes</span>
+            <button id="btnAddCustomAttr" class="btn small-btn" type="button">+ Attribute</button>
+          </div>
+          <div id="editCustomAttrsList" class="stack" style="margin-top:6px;"></div>
+        </div>
         <textarea id="editNotes" rows="5" placeholder="Notes (supports Markdown)..."></textarea>
         <div class="row-between">
-          <button id="btnDeleteEntry" class="btn danger" hidden>Delete</button>
+          <div class="row">
+            <button id="btnDeleteEntry" class="btn danger" hidden>Delete</button>
+            <button id="btnRestoreEntry" class="btn primary" hidden>Restore</button>
+            <button id="btnPurgeEntry" class="btn danger" hidden>Delete Permanently</button>
+          </div>
           <button id="btnSaveEntry" class="btn primary">Save Entry</button>
         </div>
       </div>

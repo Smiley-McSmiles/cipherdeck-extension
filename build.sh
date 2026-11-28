@@ -19,8 +19,8 @@ done
 node --test tests/extension.test.mjs
 
 mkdir -p dist
-OUT_FF="dist/cipherdeck-firefox-0.1.0.xpi"
-OUT_CR_ZIP="dist/cipherdeck-chrome-0.1.0.zip"
+OUT_FF="dist/cipherdeck-firefox-0.1.1.xpi"
+OUT_CR_ZIP="dist/cipherdeck-chrome-0.1.1.zip"
 CR_DIR="dist/chrome"
 rm -f "$OUT_FF" "$OUT_CR_ZIP"
 rm -rf "$CR_DIR"
@@ -36,5 +36,5 @@ echo "Packaged $OUT_FF"
 mkdir -p "$CR_DIR"
 cp manifest.chrome.json "$CR_DIR/manifest.json"
 cp -r "${INCLUDE[@]}" "$CR_DIR/"
-(cd "$CR_DIR" && zip -r "../cipherdeck-chrome-0.1.0.zip" . -x "*.DS_Store")
+(cd "$CR_DIR" && zip -r "../cipherdeck-chrome-0.1.1.zip" . -x "*.DS_Store")
 echo "Packaged $OUT_CR_ZIP (and unpacked at $CR_DIR/)"

@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use vault_core::{
-    decrypt_vault, encrypt_vault, merge_vaults, Card, CardKind, Credentials, Hlc, KdfParams,
-    MergeOptions, SourceVaultInput, Vault,
+    decrypt_vault, encrypt_vault, merge_vaults, Card, CardKind, Credentials, CustomFieldValue,
+    Hlc, KdfParams, LwwField, MergeOptions, SourceVaultInput, Vault,
 };
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
@@ -21,6 +21,16 @@ fn kdf_from_str(preset: Option<&str>) -> KdfParams {
         Some("fast") => KdfParams::test_fast(),
         _ => KdfParams::strong(),
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomFieldDto {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +58,8 @@ pub struct CardDto {
     #[serde(default)]
     pub favorite: bool,
     #[serde(default)]
+    pub custom_fields: Vec<CustomFieldDto>,
+    #[serde(default)]
     pub deleted: bool,
     #[serde(default)]
     pub updated_at: u64,
@@ -58,17 +70,34 @@ fn card_to_dto(card: &Card) -> CardDto {
         CardKind::Login => "login",
         CardKind::Note => "note",
     };
+    let max_custom_hlc = card
+        .custom_fields
+        .values()
+        .map(|f| f.hlc.unix_ms)
+        .max()
+        .unwrap_or(0);
     let updated_at = [
         card.title.hlc.unix_ms,
         card.username.hlc.unix_ms,
         card.password.hlc.unix_ms,
         card.url.hlc.unix_ms,
         card.notes_markdown.hlc.unix_ms,
+        max_custom_hlc,
         card.created_at_ms,
     ]
     .into_iter()
     .max()
     .unwrap_or(card.created_at_ms);
+
+    let custom_fields = card
+        .custom_fields
+        .iter()
+        .map(|(k, f)| CustomFieldDto {
+            key: k.clone(),
+            value: f.value.value.clone(),
+            secret: f.value.secret,
+        })
+        .collect();
 
     CardDto {
         id: card.id.to_string(),
@@ -82,7 +111,8 @@ fn card_to_dto(card: &Card) -> CardDto {
         folder: card.folder.value.clone(),
         tags: card.tags.value.clone(),
         favorite: card.favorite.value,
-        deleted: card.deleted.is_some(),
+        custom_fields,
+        deleted: card.is_deleted(),
         updated_at,
     }
 }
@@ -182,6 +212,24 @@ pub fn upsert_card_in_vault_json(vault_json: &str, card_json: &str) -> Result<St
     card.folder.set(dto.folder, dev_id, &dev_name, MAX_HIST);
     card.tags.set(dto.tags, dev_id, &dev_name, MAX_HIST);
     card.favorite.set(dto.favorite, dev_id, &dev_name, MAX_HIST);
+    let mut new_custom = std::collections::BTreeMap::new();
+    for cf in dto.custom_fields {
+        let k = cf.key.trim().to_string();
+        if k.is_empty() {
+            continue;
+        }
+        let val = CustomFieldValue {
+            value: cf.value,
+            secret: cf.secret,
+        };
+        if let Some(mut existing) = card.custom_fields.remove(&k) {
+            existing.set(val, dev_id, &dev_name, MAX_HIST);
+            new_custom.insert(k, existing);
+        } else {
+            new_custom.insert(k, LwwField::new(val, Hlc::now(dev_id), &dev_name));
+        }
+    }
+    card.custom_fields = new_custom;
     card.deleted = None;
 
     serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -194,8 +242,32 @@ pub fn delete_card_in_vault_json(vault_json: &str, card_id: &str) -> Result<Stri
     if let Ok(uuid) = Uuid::parse_str(card_id) {
         let dev_id = vault.device_id;
         if let Some(card) = vault.cards.get_mut(&uuid) {
-            card.deleted = Some(Hlc::now(dev_id));
+            card.mark_deleted(dev_id);
         }
+    }
+    serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn restore_card_in_vault_json(vault_json: &str, card_id: &str) -> Result<String, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    if let Ok(uuid) = Uuid::parse_str(card_id) {
+        let dev_id = vault.device_id;
+        let dev_name = vault.device_name.clone();
+        if let Some(card) = vault.cards.get_mut(&uuid) {
+            card.restore(dev_id, &dev_name);
+        }
+    }
+    serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn purge_card_in_vault_json(vault_json: &str, card_id: &str) -> Result<String, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    if let Ok(uuid) = Uuid::parse_str(card_id) {
+        vault.purge_card(uuid);
     }
     serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
 }
