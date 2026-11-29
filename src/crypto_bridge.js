@@ -69,6 +69,24 @@ export async function purgeCardInVault(vault, cardId) {
   return JSON.parse(mod.purge_card_in_vault_json(JSON.stringify(vault), cardId));
 }
 
+export async function addAttachmentInVault(vault, cardId, filename, bytes) {
+  const mod = await ensureWasmReady();
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return JSON.parse(
+    mod.add_attachment_in_vault_json(JSON.stringify(vault), cardId, filename, u8)
+  );
+}
+
+export async function removeAttachmentInVault(vault, cardId, key) {
+  const mod = await ensureWasmReady();
+  return JSON.parse(mod.remove_attachment_in_vault_json(JSON.stringify(vault), cardId, key));
+}
+
+export async function getAttachmentBytes(vault, blake3Hex) {
+  const mod = await ensureWasmReady();
+  return new Uint8Array(mod.get_attachment_bytes(JSON.stringify(vault), blake3Hex));
+}
+
 export async function mergeCdeckWithRemote(localVault, remoteBytes, password, keyfileBytes = null, kdfPreset = "strong") {
   const mod = await ensureWasmReady();
   const parsed = JSON.parse(

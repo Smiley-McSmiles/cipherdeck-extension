@@ -6,13 +6,16 @@ import {
   matchAccountsForHost,
 } from "./sync_client.js";
 import {
+  addAttachmentInVault,
   createNewVault,
   decryptCdeck,
   deleteCardInVault,
   encryptCdeck,
+  getAttachmentBytes,
   listCards,
   mergeCdeckWithRemote,
   purgeCardInVault,
+  removeAttachmentInVault,
   restoreCardInVault,
   sha256Hex,
   upsertCardInVault,
@@ -482,6 +485,32 @@ async function handleMessage(msg, sender) {
 
     case "BULK_PURGE_ENTRIES":
       return applyVaultCardMutation(msg.ids, purgeCardInVault);
+
+    case "ADD_ATTACHMENT": {
+      if (!unlocked.vault) throw new Error("Vault is locked");
+      const bytes = new Uint8Array(msg.bytes || []);
+      unlocked.vault = await addAttachmentInVault(
+        unlocked.vault,
+        msg.cardId,
+        msg.filename || "attachment",
+        bytes
+      );
+      await persistUnlockedVault();
+      return { ok: true, vault: await unlockedSnapshot() };
+    }
+
+    case "REMOVE_ATTACHMENT": {
+      if (!unlocked.vault) throw new Error("Vault is locked");
+      unlocked.vault = await removeAttachmentInVault(unlocked.vault, msg.cardId, msg.key);
+      await persistUnlockedVault();
+      return { ok: true, vault: await unlockedSnapshot() };
+    }
+
+    case "GET_ATTACHMENT_BYTES": {
+      if (!unlocked.vault) throw new Error("Vault is locked");
+      const bytes = await getAttachmentBytes(unlocked.vault, msg.blake3Hex);
+      return { ok: true, bytes: Array.from(bytes) };
+    }
 
     case "UPDATE_SYNC_CONFIG": {
       const next = await updateSyncConfig(msg.patch || {});

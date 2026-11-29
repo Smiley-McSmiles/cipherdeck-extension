@@ -34,6 +34,18 @@ pub struct CustomFieldDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentDto {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub blake3_hex: String,
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardDto {
     #[serde(default)]
     pub id: String,
@@ -59,6 +71,8 @@ pub struct CardDto {
     pub favorite: bool,
     #[serde(default)]
     pub custom_fields: Vec<CustomFieldDto>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentDto>,
     #[serde(default)]
     pub deleted: bool,
     #[serde(default)]
@@ -99,6 +113,16 @@ fn card_to_dto(card: &Card) -> CardDto {
         })
         .collect();
 
+    let attachments = card
+        .active_attachments()
+        .map(|(k, att)| AttachmentDto {
+            key: k.to_string(),
+            blake3_hex: att.blake3_hex.clone(),
+            filename: att.filename.clone(),
+            size: att.size,
+        })
+        .collect();
+
     CardDto {
         id: card.id.to_string(),
         kind: kind.to_string(),
@@ -112,6 +136,7 @@ fn card_to_dto(card: &Card) -> CardDto {
         tags: card.tags.value.clone(),
         favorite: card.favorite.value,
         custom_fields,
+        attachments,
         deleted: card.is_deleted(),
         updated_at,
     }
@@ -270,6 +295,46 @@ pub fn purge_card_in_vault_json(vault_json: &str, card_id: &str) -> Result<Strin
         vault.purge_card(uuid);
     }
     serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn add_attachment_in_vault_json(
+    vault_json: &str,
+    card_id: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let uuid = Uuid::parse_str(card_id).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    vault
+        .add_attachment(uuid, filename, bytes.to_vec())
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn remove_attachment_in_vault_json(
+    vault_json: &str,
+    card_id: &str,
+    key: &str,
+) -> Result<String, JsValue> {
+    let mut vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let uuid = Uuid::parse_str(card_id).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    vault.remove_attachment(uuid, key);
+    serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn get_attachment_bytes(vault_json: &str, blake3_hex: &str) -> Result<Vec<u8>, JsValue> {
+    let vault: Vault =
+        serde_json::from_str(vault_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    vault
+        .blobs
+        .get(blake3_hex)
+        .cloned()
+        .ok_or_else(|| JsValue::from_str("Attachment blob not found"))
 }
 
 #[wasm_bindgen]

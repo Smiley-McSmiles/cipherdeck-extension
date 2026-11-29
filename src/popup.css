@@ -314,3 +314,36 @@ textarea {
   margin-top: 8px;
   justify-content: flex-end;
 }
+
+.attachments-section {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.attachment-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: #12161e;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+
+.attachment-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.attachment-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachment-size {
+  color: var(--muted);
+  font-size: 11px;
+}

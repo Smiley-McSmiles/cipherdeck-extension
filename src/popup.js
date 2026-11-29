@@ -331,6 +331,102 @@ function collectCustomAttrs() {
   return out;
 }
 
+const MAX_ATTACHMENT_BYTES = 1_048_576;
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderAttachmentsList(attachments = [], isTrashed = false) {
+  const list = $("editAttachmentsList");
+  list.innerHTML = "";
+  const canAttach = Boolean(editingId) && !isTrashed;
+  $("lblAttachFile").hidden = !canAttach;
+  $("editAttachmentsHint").hidden = Boolean(editingId) || isTrashed;
+
+  if (!attachments.length) {
+    if (editingId) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "No attachments";
+      list.appendChild(empty);
+    }
+    return;
+  }
+
+  for (const att of attachments) {
+    const row = document.createElement("div");
+    row.className = "attachment-row";
+
+    const meta = document.createElement("div");
+    meta.className = "attachment-meta";
+    const nameEl = document.createElement("div");
+    nameEl.className = "attachment-name";
+    nameEl.textContent = att.filename || att.key || "attachment";
+    nameEl.title = nameEl.textContent;
+    const sizeEl = document.createElement("div");
+    sizeEl.className = "attachment-size";
+    sizeEl.textContent = formatBytes(Number(att.size || 0));
+    meta.append(nameEl, sizeEl);
+
+    const actions = document.createElement("div");
+    actions.className = "row";
+
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = "btn small-btn";
+    dlBtn.textContent = "Download";
+    dlBtn.onclick = async () => {
+      try {
+        const res = await send({
+          type: "GET_ATTACHMENT_BYTES",
+          blake3Hex: att.blake3_hex,
+        });
+        const blob = new Blob([new Uint8Array(res.bytes || [])], {
+          type: "application/octet-stream",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = att.filename || "attachment";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (e) {
+        setStatus(e.message, true);
+      }
+    };
+    actions.appendChild(dlBtn);
+
+    if (!isTrashed) {
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "btn danger small-btn";
+      rmBtn.textContent = "Remove";
+      rmBtn.onclick = async () => {
+        try {
+          const res = await send({
+            type: "REMOVE_ATTACHMENT",
+            cardId: editingId,
+            key: att.key,
+          });
+          state.vault = res.vault;
+          const updated = state.vault?.entries?.find((x) => x.id === editingId);
+          renderAttachmentsList(updated?.attachments || [], Boolean(updated?.deleted));
+          setStatus(`Removed "${att.filename || att.key}"`);
+        } catch (e) {
+          setStatus(e.message, true);
+        }
+      };
+      actions.appendChild(rmBtn);
+    }
+
+    row.append(meta, actions);
+    list.appendChild(row);
+  }
+}
+
 function openEditor(entry = null) {
   editingId = entry?.id || null;
   editingMeta = entry
@@ -353,6 +449,7 @@ function openEditor(entry = null) {
   for (const cf of entry?.custom_fields || []) {
     addCustomAttrRow(cf);
   }
+  renderAttachmentsList(entry?.attachments || [], isTrashed);
   $("btnSaveEntry").hidden = isTrashed;
   $("btnDeleteEntry").hidden = !entry || isTrashed;
   $("btnRestoreEntry").hidden = !entry || !isTrashed;
@@ -646,6 +743,35 @@ $("btnToggleEditPw").onclick = () => {
   $("editPassword").type = $("editPassword").type === "password" ? "text" : "password";
 };
 $("btnAddCustomAttr").onclick = () => addCustomAttrRow();
+$("inputAttachFile").onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  if (!editingId) {
+    return setStatus("Save entry first before attaching files", true);
+  }
+  if (file.size >= MAX_ATTACHMENT_BYTES) {
+    return setStatus(
+      `Attachment "${file.name}" is too large (${formatBytes(file.size)}). Max size is < 1 MB.`,
+      true
+    );
+  }
+  try {
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    const res = await send({
+      type: "ADD_ATTACHMENT",
+      cardId: editingId,
+      filename: file.name,
+      bytes,
+    });
+    state.vault = res.vault;
+    const updated = state.vault?.entries?.find((x) => x.id === editingId);
+    renderAttachmentsList(updated?.attachments || [], Boolean(updated?.deleted));
+    setStatus(`Attached "${file.name}"`);
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+};
 $("btnFillGenPw").onclick = () => {
   $("editPassword").value = generatePassword(20);
 };

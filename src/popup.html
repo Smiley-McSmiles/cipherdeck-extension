@@ -129,6 +129,17 @@
           <div id="editCustomAttrsList" class="stack" style="margin-top:6px;"></div>
         </div>
         <textarea id="editNotes" rows="5" placeholder="Notes (supports Markdown)..."></textarea>
+        <div class="attachments-section" id="attachmentsSection">
+          <div class="row-between">
+            <span class="section-label" style="margin:0;">Attachments (&lt; 1 MB)</span>
+            <label class="btn small-btn file-btn" id="lblAttachFile">
+              + Attach
+              <input id="inputAttachFile" type="file" hidden />
+            </label>
+          </div>
+          <div id="editAttachmentsHint" class="muted small" hidden>Save entry first to attach files.</div>
+          <div id="editAttachmentsList" class="stack" style="margin-top:6px;"></div>
+        </div>
         <div class="row-between">
           <div class="row">
             <button id="btnDeleteEntry" class="btn danger" hidden>Delete</button>
