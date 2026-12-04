@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CipherDeck",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Zero-knowledge encrypted .cdeck password & Markdown note vault with autofill and self-hosted cipherdeck-server CRDT sync.",
   "icons": {
     "48": "assets/icon-48.png",

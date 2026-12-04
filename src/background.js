@@ -11,6 +11,7 @@ import {
   decryptCdeck,
   deleteCardInVault,
   encryptCdeck,
+  generateTotp,
   getAttachmentBytes,
   listCards,
   mergeCdeckWithRemote,
@@ -462,10 +463,16 @@ async function handleMessage(msg, sender) {
         folder: entry.folder || "",
         tags: entry.tags || [],
         favorite: Boolean(entry.favorite),
+        totp_secret: entry.totp_secret || "",
         custom_fields: Array.isArray(entry.custom_fields) ? entry.custom_fields : [],
       });
       await persistUnlockedVault();
       return { ok: true, vault: await unlockedSnapshot() };
+    }
+
+    case "GENERATE_TOTP": {
+      const data = await generateTotp(msg.secret || "", msg.unixSecs);
+      return { ok: true, ...data };
     }
 
     case "DELETE_ENTRY":

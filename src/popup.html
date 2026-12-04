@@ -44,6 +44,7 @@
       <div id="importPasswordBox" class="card stack" hidden>
         <h3>Unlock Imported .cdeck</h3>
         <input id="importPass" type="password" placeholder="Master Password" />
+        <label class="file-label">Optional Keyfile: <input id="importKeyfile" type="file" /></label>
         <button id="btnImportSubmit" class="btn primary">Decrypt &amp; Import</button>
       </div>
     </section>
@@ -73,8 +74,17 @@
       <div class="filter-bar">
         <div class="filter-pills">
           <button id="btnFilterAll" class="pill-btn active" type="button">All</button>
+          <button id="btnFilterLogins" class="pill-btn" type="button">Logins</button>
+          <button id="btnFilterNotes" class="pill-btn" type="button">Notes</button>
+          <button id="btnFilterFavs" class="pill-btn" type="button">Favs</button>
+          <button id="btnFilterWeak" class="pill-btn" type="button">Weak</button>
           <button id="btnFilterTrash" class="pill-btn" type="button">Trash</button>
         </div>
+        <select id="sortSelect" style="width:auto;padding:2px 6px;font-size:11px;">
+          <option value="title">Sort: Title</option>
+          <option value="modified">Sort: Modified</option>
+          <option value="strength">Sort: Weakest</option>
+        </select>
         <button id="btnSelectMode" class="btn small-btn" type="button">Select</button>
       </div>
 
@@ -120,6 +130,10 @@
           <input id="editPassword" type="password" placeholder="Password" />
           <button id="btnToggleEditPw" class="btn small-btn" type="button">👁</button>
           <button id="btnFillGenPw" class="btn small-btn" type="button">Gen</button>
+        </div>
+        <div class="row">
+          <input id="editTotp" type="password" placeholder="2FA / TOTP Secret or otpauth:// URI" />
+          <button id="btnCopyTotp" class="btn small-btn" type="button" hidden>------</button>
         </div>
         <div class="custom-attrs-section">
           <div class="row-between">
@@ -213,6 +227,7 @@
         <div id="pullPromptBox" class="card stack" hidden>
           <div class="small">Enter Vault Master Password to decrypt the remote <code>.cdeck</code>:</div>
           <input id="pullMasterPass" type="password" placeholder="Vault Master Password" />
+          <label class="file-label">Optional Keyfile: <input id="pullKeyfile" type="file" /></label>
           <div class="row-between">
             <button id="btnPullCancel" class="btn small-btn" type="button">Cancel</button>
             <button id="btnPullConfirm" class="btn primary small-btn" type="button">Decrypt &amp; Unlock</button>

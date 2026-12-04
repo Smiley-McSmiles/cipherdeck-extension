@@ -21,14 +21,14 @@ const rootDir = path.resolve(__dirname, "..");
 test("manifest.json (Firefox) and manifest.chrome.json (Chrome) are valid MV3", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "0.1.2");
+  assert.equal(manifest.version, "0.1.3");
   assert.ok(manifest.browser_specific_settings?.gecko?.id);
   assert.ok(manifest.background?.scripts?.includes("src/background.js"));
   assert.equal(manifest.action?.default_popup, "src/popup.html");
 
   const chromeManifest = JSON.parse(fs.readFileSync(path.join(rootDir, "manifest.chrome.json"), "utf8"));
   assert.equal(chromeManifest.manifest_version, 3);
-  assert.equal(chromeManifest.version, "0.1.2");
+  assert.equal(chromeManifest.version, "0.1.3");
   assert.equal(chromeManifest.background?.service_worker, "src/background.js");
   assert.equal(chromeManifest.action?.default_popup, "src/popup.html");
   assert.equal(chromeManifest.browser_specific_settings, undefined);

@@ -71,9 +71,17 @@ function toggleEntrySelection(id) {
 
 function getFilteredEntries() {
   const allEntries = state?.vault?.entries || [];
-  const baseEntries = currentFilter === "trash"
-    ? allEntries.filter((e) => e.deleted)
-    : allEntries.filter((e) => !e.deleted);
+  let baseEntries;
+  if (currentFilter === "trash") {
+    baseEntries = allEntries.filter((e) => e.deleted);
+  } else {
+    const active = allEntries.filter((e) => !e.deleted);
+    if (currentFilter === "logins") baseEntries = active.filter((e) => e.kind === "login");
+    else if (currentFilter === "notes") baseEntries = active.filter((e) => e.kind === "note");
+    else if (currentFilter === "favs") baseEntries = active.filter((e) => e.favorite);
+    else if (currentFilter === "weak") baseEntries = active.filter((e) => e.kind === "login" && e.password && e.password.length < 12);
+    else baseEntries = active;
+  }
   const query = $("searchInput").value.trim().toLowerCase();
   const filtered = query
     ? baseEntries.filter(
@@ -84,7 +92,13 @@ function getFilteredEntries() {
           (e.notes || "").toLowerCase().includes(query) ||
           (e.custom_fields || []).some((cf) => (cf.key || "").toLowerCase().includes(query))
       )
-    : baseEntries;
+    : [...baseEntries];
+  const sortMode = $("sortSelect")?.value || "title";
+  filtered.sort((a, b) => {
+    if (sortMode === "modified") return (b.updated_at || 0) - (a.updated_at || 0);
+    if (sortMode === "strength") return (a.password?.length || 999) - (b.password?.length || 999);
+    return (a.title || "").localeCompare(b.title || "");
+  });
   return { allEntries, baseEntries, filtered, query };
 }
 
@@ -171,8 +185,16 @@ function renderVault() {
 
   $("btnFilterAll").textContent = `All (${activeEntries.length})`;
   $("btnFilterTrash").textContent = `Trash (${trashedEntries.length})`;
-  $("btnFilterAll").classList.toggle("active", currentFilter === "all");
-  $("btnFilterTrash").classList.toggle("active", currentFilter === "trash");
+  for (const [id, key] of [
+    ["btnFilterAll", "all"],
+    ["btnFilterLogins", "logins"],
+    ["btnFilterNotes", "notes"],
+    ["btnFilterFavs", "favs"],
+    ["btnFilterWeak", "weak"],
+    ["btnFilterTrash", "trash"],
+  ]) {
+    $(id)?.classList.toggle("active", currentFilter === key);
+  }
 
   const validIds = new Set(baseEntries.map((e) => e.id));
   for (const id of Array.from(selectedIds)) {
@@ -444,6 +466,8 @@ function openEditor(entry = null) {
   $("editUrl").value = entry?.url || (entry ? "" : activeTabUrl);
   $("editUsername").value = entry?.username || "";
   $("editPassword").value = entry?.password || "";
+  $("editTotp").value = entry?.totp_secret || "";
+  refreshTotpButton();
   $("editNotes").value = entry?.notes || "";
   $("editCustomAttrsList").innerHTML = "";
   for (const cf of entry?.custom_fields || []) {
@@ -600,10 +624,13 @@ $("inputImportWelcome").onchange = async (e) => {
 
 $("btnImportSubmit").onclick = async () => {
   try {
+    const kf = $("importKeyfile").files?.[0];
+    const kfBytes = kf ? Array.from(new Uint8Array(await kf.arrayBuffer())) : null;
     const res = await send({
       type: "IMPORT_CDECK_BYTES",
       bytes: importedBytes,
       password: $("importPass").value,
+      keyfileBytes: kfBytes,
     });
     await refresh();
     await maybeOfferEmbeddedSync(res.embeddedSync);
@@ -668,7 +695,12 @@ function setFilter(nextFilter) {
 }
 
 $("btnFilterAll").onclick = () => setFilter("all");
+$("btnFilterLogins").onclick = () => setFilter("logins");
+$("btnFilterNotes").onclick = () => setFilter("notes");
+$("btnFilterFavs").onclick = () => setFilter("favs");
+$("btnFilterWeak").onclick = () => setFilter("weak");
 $("btnFilterTrash").onclick = () => setFilter("trash");
+$("sortSelect").onchange = () => renderVault();
 
 $("btnSelectMode").onclick = () => {
   selectionMode = !selectionMode;
@@ -739,6 +771,38 @@ wireTwoStepConfirm(
 );
 
 $("btnEditorBack").onclick = () => showView("viewVault");
+let totpTimer = null;
+let lastTotpCode = "";
+
+async function refreshTotpButton() {
+  const btn = $("btnCopyTotp");
+  const secret = $("editTotp")?.value?.trim() || "";
+  if (!secret) {
+    btn.hidden = true;
+    lastTotpCode = "";
+    return;
+  }
+  try {
+    const res = await send({ type: "GENERATE_TOTP", secret });
+    lastTotpCode = res.code;
+    btn.textContent = `${res.code} (${res.remaining_secs}s)`;
+    btn.hidden = false;
+  } catch {
+    btn.hidden = true;
+    lastTotpCode = "";
+  }
+}
+
+$("editTotp").oninput = () => refreshTotpButton();
+$("btnCopyTotp").onclick = () => {
+  if (lastTotpCode) copyWithAutoClear(lastTotpCode, "TOTP code");
+};
+totpTimer = setInterval(() => {
+  if (!$("viewEditor").hidden && $("editTotp").value.trim()) {
+    refreshTotpButton();
+  }
+}, 1000);
+
 $("btnToggleEditPw").onclick = () => {
   $("editPassword").type = $("editPassword").type === "password" ? "text" : "password";
 };
@@ -787,6 +851,7 @@ $("btnSaveEntry").onclick = async () => {
         url: $("editUrl").value.trim(),
         username: $("editUsername").value.trim(),
         password: $("editPassword").value,
+        totp_secret: $("editTotp").value.trim(),
         notes: $("editNotes").value,
         email: editingMeta.email || "",
         folder: editingMeta.folder || "",
@@ -958,6 +1023,8 @@ $("btnPullConfirm").onclick = async () => {
   try {
     const masterPassword = $("pullMasterPass").value;
     if (!masterPassword) return setStatus("Enter your Vault Master Password", true);
+    const kf = $("pullKeyfile").files?.[0];
+    const kfBytes = kf ? Array.from(new Uint8Array(await kf.arrayBuffer())) : null;
     await persistSyncFields();
     await send({
       type: "PULL_REMOTE_VAULT",
@@ -965,9 +1032,11 @@ $("btnPullConfirm").onclick = async () => {
       authToken: $("syncToken").value.trim(),
       vaultId: $("syncVaultId").value.trim() || "default",
       masterPassword,
+      keyfileBytes: kfBytes,
     });
     $("pullPromptBox").hidden = true;
     $("pullMasterPass").value = "";
+    $("pullKeyfile").value = "";
     await refresh();
     setStatus("Pulled and unlocked remote vault");
   } catch (e) {

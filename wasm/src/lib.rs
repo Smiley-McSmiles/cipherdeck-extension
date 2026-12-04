@@ -74,6 +74,8 @@ pub struct CardDto {
     #[serde(default)]
     pub attachments: Vec<AttachmentDto>,
     #[serde(default)]
+    pub totp_secret: String,
+    #[serde(default)]
     pub deleted: bool,
     #[serde(default)]
     pub updated_at: u64,
@@ -137,6 +139,12 @@ fn card_to_dto(card: &Card) -> CardDto {
         favorite: card.favorite.value,
         custom_fields,
         attachments,
+        totp_secret: card
+            .totp
+            .value
+            .as_ref()
+            .map(|t| t.secret.clone())
+            .unwrap_or_default(),
         deleted: card.is_deleted(),
         updated_at,
     }
@@ -255,6 +263,10 @@ pub fn upsert_card_in_vault_json(vault_json: &str, card_json: &str) -> Result<St
         }
     }
     card.custom_fields = new_custom;
+    let parsed_totp = parse_totp_input(&dto.totp_secret);
+    if card.totp.value != parsed_totp {
+        card.totp.set(parsed_totp, dev_id, &dev_name, MAX_HIST);
+    }
     card.deleted = None;
 
     serde_json::to_string(&vault).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -373,6 +385,7 @@ pub fn merge_cdeck_with_remote_json(
         outcome.merged.trusted_devices.remove(&temp_dev_id);
         outcome.merged.device_id = local_vault.device_id;
         outcome.merged.signing_seed = local_vault.signing_seed;
+        outcome.merged.pq_signing_seed = local_vault.pq_signing_seed;
     }
     if outcome.merged.sync_config.is_none() {
         outcome.merged.sync_config = local_vault.sync_config;
@@ -388,4 +401,39 @@ pub fn merge_cdeck_with_remote_json(
         "sha256": sha256_hex(&merged_bytes),
     });
     Ok(out.to_string())
+}
+
+fn parse_totp_input(raw: &str) -> Option<vault_core::TotpConfig> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("otpauth://") {
+        vault_core::parse_otpauth_uri(trimmed).ok()
+    } else if vault_core::decode_base32(trimmed).is_ok() {
+        Some(vault_core::TotpConfig {
+            secret: trimmed.to_ascii_uppercase(),
+            issuer: String::new(),
+            account: String::new(),
+            algorithm: vault_core::TotpAlgorithm::Sha1,
+            digits: 6,
+            period: 30,
+        })
+    } else {
+        None
+    }
+}
+
+#[wasm_bindgen]
+pub fn generate_totp_json(secret_or_uri: &str, unix_secs: u64) -> Result<String, JsValue> {
+    let cfg = parse_totp_input(secret_or_uri)
+        .ok_or_else(|| JsValue::from_str("Invalid TOTP secret or otpauth URI"))?;
+    let code = vault_core::generate_totp(&cfg, unix_secs)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(serde_json::json!({
+        "code": code.code,
+        "remaining_secs": code.remaining_secs,
+        "period": code.period,
+    })
+    .to_string())
 }
