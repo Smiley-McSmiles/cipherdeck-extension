@@ -32,11 +32,6 @@ export async function createNewVault(name, password, keyfileBytes = null, kdfPre
   };
 }
 
-export async function generateTotp(secretOrUri, unixSecs = Math.floor(Date.now() / 1000)) {
-  const mod = await ensureWasmReady();
-  return JSON.parse(mod.generate_totp_json(secretOrUri, BigInt(unixSecs)));
-}
-
 export async function decryptCdeck(bytes, password, keyfileBytes = null) {
   const mod = await ensureWasmReady();
   return JSON.parse(mod.decrypt_cdeck_json(bytes, password, keyfileBytes));
