@@ -14,6 +14,15 @@ import {
   normalizeBaseUrl,
   sanitizeVaultId,
 } from "../src/sync_client.js";
+import {
+  initSync,
+  create_new_vault_json,
+  decrypt_cdeck_json,
+  encrypt_cdeck_bytes,
+  upsert_card_in_vault_json,
+  generate_totp_json,
+  merge_cdeck_with_remote_json,
+} from "../pkg/cipherdeck_wasm.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -21,14 +30,14 @@ const rootDir = path.resolve(__dirname, "..");
 test("manifest.json (Firefox) and manifest.chrome.json (Chrome) are valid MV3", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "0.1.3");
+  assert.equal(manifest.version, "0.1.4");
   assert.ok(manifest.browser_specific_settings?.gecko?.id);
   assert.ok(manifest.background?.scripts?.includes("src/background.js"));
   assert.equal(manifest.action?.default_popup, "src/popup.html");
 
   const chromeManifest = JSON.parse(fs.readFileSync(path.join(rootDir, "manifest.chrome.json"), "utf8"));
   assert.equal(chromeManifest.manifest_version, 3);
-  assert.equal(chromeManifest.version, "0.1.3");
+  assert.equal(chromeManifest.version, "0.1.4");
   assert.equal(chromeManifest.background?.service_worker, "src/background.js");
   assert.equal(chromeManifest.action?.default_popup, "src/popup.html");
   assert.equal(chromeManifest.browser_specific_settings, undefined);
@@ -133,4 +142,39 @@ test("CipherDeckSyncClient login, list, download (304), upload (If-Match & 409)"
   } finally {
     server.close();
   }
+});
+
+test("WASM vault create, decrypt, upsert, TOTP, and merge work without SystemTime panic", () => {
+  const wasmBytes = fs.readFileSync(path.join(rootDir, "pkg", "cipherdeck_wasm_bg.wasm"));
+  initSync({ module: wasmBytes });
+
+  const pw = "correct-horse-battery-staple";
+  const created = JSON.parse(create_new_vault_json("Test Vault", pw, null, null));
+  assert.ok(Array.isArray(created.bytes) && created.bytes.length > 0);
+
+  const cdeckBytes = Uint8Array.from(created.bytes);
+  const vault = JSON.parse(decrypt_cdeck_json(cdeckBytes, pw, null));
+  assert.equal(vault.format_version, 2);
+
+  const upsertedVaultJson = upsert_card_in_vault_json(
+    JSON.stringify(vault),
+    JSON.stringify({
+      title: "Example",
+      username: "alice",
+      password: "secret",
+      url: "https://example.com",
+    })
+  );
+  const upsertedBytes = encrypt_cdeck_bytes(upsertedVaultJson, pw, null, null);
+  assert.ok(upsertedBytes.length > 0);
+
+  const totp = JSON.parse(generate_totp_json("JBSWY3DPEHPK3PXP", 1700000000n));
+  assert.equal(totp.code.length, 6);
+
+  const merged = JSON.parse(
+    merge_cdeck_with_remote_json(JSON.stringify(vault), upsertedBytes, pw, null, null)
+  );
+  assert.ok(Array.isArray(merged.bytes) && merged.bytes.length > 0);
+  const mergedVault = JSON.parse(decrypt_cdeck_json(Uint8Array.from(merged.bytes), pw, null));
+  assert.equal(Object.keys(mergedVault.cards).length, 1);
 });

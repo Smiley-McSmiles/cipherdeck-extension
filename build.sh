@@ -19,8 +19,8 @@ done
 node --test tests/extension.test.mjs
 
 mkdir -p dist
-OUT_FF="dist/cipherdeck-firefox-0.1.3.xpi"
-OUT_CR_ZIP="dist/cipherdeck-chrome-0.1.3.zip"
+OUT_FF="dist/cipherdeck-firefox-0.1.4.xpi"
+OUT_CR_ZIP="dist/cipherdeck-chrome-0.1.4.zip"
 CR_DIR="dist/chrome"
 rm -f "$OUT_FF" "$OUT_CR_ZIP"
 rm -rf "$CR_DIR"
